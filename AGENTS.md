@@ -1,0 +1,137 @@
+# nix-windows
+
+Declarative management of the Windows side of a WSL2 machine: files under
+`%USERPROFILE%`, per-user fonts, registry values, and the few installers that
+have no read-back.
+
+Two scopes, one command:
+
+- `windowsHomeConfigurations."<windows user>@<host>"` — HKCU, per user, needs no
+  administrator rights.
+- `windowsConfigurations.<name>` — HKLM, machine wide. Evaluates today, carries
+  no resources yet (see "System trees" below).
+
+A tree builds exactly one derivation: `config.system.build.deploy`, a shell
+script named `nix-windows` with three modes on one read-back implementation:
+
+```bash
+nix run <tree> -- plan     # print what differs; writes nothing; exits 0
+nix run <tree> -- apply    # write the differences, then record them
+nix run <tree> -- check    # exit 1 on drift (--allow-unknown tolerates unknowns)
+```
+
+Exit codes: `0` up to date, `1` drift or a failed apply, `2` usage or
+environment error.
+
+## Working rules
+
+- Run `plan` and `check` freely. Leave `apply` to the human: it writes to
+  another operating system.
+- Never run the script as root. Windows-side files written by root end up owned
+  by `Administrators`, and every later user-scope run then fails.
+- This repository is locked when consumed. After any change here, the consumer
+  needs `nix flake update nix-windows`; `path:` and `git+file:` inputs both stay
+  pinned, silently, until then.
+
+Verify a change with:
+
+```bash
+nix build .#checks.x86_64-linux.default       # demo tree: all three kinds
+nix build .#checks.x86_64-linux.empty-home    # empty home tree still builds
+nix build .#checks.x86_64-linux.empty-system  # empty system tree still builds
+```
+
+Checks only build the deploy script; nothing is applied. `writeShellApplication`
+runs shellcheck, so a broken runner fragment fails the build.
+
+## Layout
+
+| path | role |
+| --- | --- |
+| `lib/default.nix` | `mkWindowsHome` / `mkWindows`: `evalModules` with `class = "windows"` |
+| `modules/options.nix` | tree identity (`user`, `home.drive`, `home.directory`, `system32`), the resource item type, the batch option |
+| `modules/activation.nix` | batch ordering, resource serialisation, the `deploy` derivation |
+| `modules/runner.sh` | the script itself: modes, read-back, apply, journal |
+| `modules/files.nix` | `windows.home.file.<relative path>` |
+| `modules/registry.nix` | `windows.registry.<key>.<value name>` |
+| `modules/fonts.nix` | `windows.fonts.files` → per-user font install |
+| `modules/herdr-app.nix` | `windows.herdrApp.*`: upstream installer + settings/themes/keys |
+
+## The model
+
+A **resource** is data, not shell: `kind` + `key` (its identity, also used in the
+journal) + the fields of that kind. Modules produce batches of resources with
+`after` / `before` ordering between batches; `activation.nix` topologically
+sorts them and writes the flattened list to a data file. The runner reads that
+file and implements the semantics of each kind exactly once:
+
+- `file` — in place when `cmp` compares equal to its store path.
+- `registry` — in place when `reg query` reports the same type and value. The
+  comparison is positional, so a localized Windows build still works.
+- `script` — in place when its `probe` exits 0. No probe means "cannot be read
+  back": `plan` prints `?`, `check` fails unless `--allow-unknown`.
+
+Fields are separated by `0x1f`, not tabs: bash treats a tab in `IFS` as
+whitespace and collapses runs of it, which would eat the empty fields (a script
+resource without a probe, for instance). Fields may not contain the separator or
+a newline; `activation.nix` rejects those at evaluation time.
+
+A file source that is a plain path (rather than a derivation) is passed through
+`builtins.path`, so it becomes a real dependency and an unreadable source fails
+at evaluation time instead of at `plan` time.
+
+### The journal
+
+`%LOCALAPPDATA%\nix-windows\journal.tsv` (system trees:
+`%ProgramData%\nix-windows\`) records what this tree wrote, as a copy of the data
+file plus a header. It is written only after a fully successful `apply`, and it
+keeps no history.
+
+It exists for one comparison: `plan` and `check` diff **desired** (this
+repository) against **recorded** (journal) against **actual** (read-back). The
+third column is what makes deletion possible — a resource that disappears from
+the configuration is removed only when the journal proves it was ours. Without
+it, apply could only ever add and update, and a stale font or registry value
+would live forever.
+
+## Adding a resource kind
+
+1. `modules/options.nix`: add the kind to the `kind` enum and the fields it
+   needs.
+2. `modules/activation.nix`: extend `fieldsOf` — one line per resource, seven
+   fields, empty padded.
+3. `modules/runner.sh`: add the `state_of`, `apply_item` and (if it can be
+   removed) `obsolete_present` / `remove_entry` branches.
+4. `flake.nix`: cover it in the demo tree, then `nix build
+   .#checks.x86_64-linux.default`.
+
+## System trees
+
+`mkWindows` evaluates and builds, but no module contributes HKLM resources yet.
+Writing them needs the design the empty tree deliberately leaves open: stage the
+generated script into `%ProgramFiles%\nix-windows`, re-apply the ACL each run
+(`Administrators` and `SYSTEM` writable), and start it once with
+`Start-Process -Verb RunAs`, invoked through `cmd.exe /d` with an absolute path
+(the elevated process inherits no `PATH` and reads `\\wsl.localhost` poorly).
+Scope mismatches are rejected at evaluation time: an `HKLM` key in a home tree
+(or the reverse) names the output it belongs to.
+
+## Consuming this flake
+
+```nix
+flake.windowsHomeConfigurations."alice@wsl" =
+  inputs.nix-windows.lib.mkWindowsHome {
+    name = "alice@wsl";                       # identity: user and %USERPROFILE% derive from it
+    pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;   # passed in, never imported here
+    flakeRev = self.rev or self.dirtyRev or "unknown";
+    modules = [ self.windowsModules.font ];   # class = "windows"
+  };
+```
+
+`pkgs` is a parameter on purpose: importing nixpkgs here would give the font
+package a second store path, so `cmp` would never match and every apply would
+rewrite the same bytes. The consumer must also set
+`inputs.nix-windows.inputs.nixpkgs.follows = "nixpkgs"`.
+
+Prose, comments, identifiers, commit messages and output text in this repository
+are English.

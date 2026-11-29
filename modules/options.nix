@@ -1,0 +1,228 @@
+{ lib, config, name, treeType, flakeRev, ... }:
+let
+  inherit (lib) mkOption types;
+
+  isHome = treeType == "home";
+  parts = lib.splitString "@" name;
+
+  # "<windows user>@<host>" carries the Windows user name; a system tree name
+  # is just a name. Both are checked here so a typo fails at evaluation time
+  # instead of writing into the wrong directory.
+  userFromName =
+    if !isHome then
+      null
+    else if lib.length parts == 2 && lib.all (p: p != "") parts then
+      lib.head parts
+    else
+      throw "nix-windows: home tree names must look like \"<windows user>@<host>\", got \"${name}\"";
+
+  # One resource. `kind` decides which fields are meaningful; the remaining
+  # ones stay null and are validated away in modules/activation.nix.
+  itemType = types.submodule {
+    options = {
+      kind = mkOption {
+        type = types.enum [
+          "file"
+          "registry"
+          "script"
+        ];
+        description = "What this resource is.";
+      };
+
+      key = mkOption {
+        type = types.str;
+        description = ''
+          Stable identity of the resource, also used for the journal and for
+          every line of human readable output (for example
+          "file:.config/nix-windows/demo.txt").
+        '';
+      };
+
+      target = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "WSL path of the file to write (kind = file).";
+      };
+
+      source = mkOption {
+        type = types.nullOr (types.either types.path types.str);
+        default = null;
+        description = "Store path the file content comes from (kind = file).";
+      };
+
+      regKey = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = ''
+          Full registry key, for example
+          "HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"
+          (kind = registry).
+        '';
+      };
+
+      regName = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Registry value name (kind = registry).";
+      };
+
+      regType = mkOption {
+        type = types.nullOr (
+          types.enum [
+            "REG_SZ"
+            "REG_DWORD"
+            "REG_EXPAND_SZ"
+          ]
+        );
+        default = null;
+        description = "Registry value type (kind = registry).";
+      };
+
+      regValue = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = ''
+          Registry value in the form `reg.exe` prints it back: strings as-is,
+          REG_DWORD as "0x..." (kind = registry).
+        '';
+      };
+
+      probe = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = ''
+          Single-line shell snippet that exits 0 when the resource is in place
+          (kind = script). It runs with `$windows_home` set. Empty means
+          "cannot be read back": plan reports it as unknown and apply runs the
+          script every time. Multi-line snippets are rejected, because the
+          resource list is one line per resource.
+        '';
+      };
+
+      script = mkOption {
+        type = types.nullOr (types.either types.path types.str);
+        default = null;
+        description = "Store path of an executable to run (kind = script).";
+      };
+    };
+  };
+in
+{
+  options.windows = {
+    treeName = mkOption {
+      type = types.str;
+      default = name;
+      readOnly = true;
+      description = "Name of this tree, as keyed in the flake output.";
+    };
+
+    treeType = mkOption {
+      type = types.enum [
+        "home"
+        "system"
+      ];
+      default = treeType;
+      readOnly = true;
+      description = ''
+        "home" for `windowsHomeConfigurations` (HKCU, per user), "system" for
+        `windowsConfigurations` (HKLM, machine wide).
+      '';
+    };
+
+    flakeRev = mkOption {
+      type = types.str;
+      default = flakeRev;
+      readOnly = true;
+      description = "Revision of the calling flake, recorded in the journal.";
+    };
+
+    user = mkOption {
+      type = types.nullOr types.str;
+      default = userFromName;
+      description = ''
+        Windows user name. Defaults to the part before "@" of the tree name,
+        which is why the tree name is the single source of truth for identity.
+      '';
+    };
+
+    home.drive = mkOption {
+      type = types.str;
+      default = "c";
+      example = "d";
+      description = ''
+        Drive letter of the Windows system drive (lowercase, without ":"). Only
+        needed here: the WSL mount path and the Windows style path written into
+        the registry are both derived from it.
+      '';
+    };
+
+    home.directory = mkOption {
+      type = types.nullOr types.str;
+      default =
+        let
+          user = config.windows.user;
+        in
+        if user == null then null else "/mnt/${config.windows.home.drive}/Users/${user}";
+      description = ''
+        `%USERPROFILE%` as a WSL path. Derived from `windows.user` and
+        `windows.home.drive` by default; set it when the Windows profile does
+        not live in the usual place.
+      '';
+    };
+
+    localAppData = mkOption {
+      type = types.str;
+      default = "${toString config.windows.home.directory}/AppData/Local";
+      description = "`%LOCALAPPDATA%` as a WSL path (home trees only).";
+    };
+
+    programData = mkOption {
+      type = types.str;
+      default = "/mnt/${config.windows.home.drive}/ProgramData";
+      description = "`%ProgramData%` as a WSL path (used by system trees).";
+    };
+
+    system32 = mkOption {
+      type = types.str;
+      default = "/mnt/${config.windows.home.drive}/Windows/System32";
+      description = ''
+        `%SystemRoot%\System32` as a WSL path. `reg.exe` and `powershell.exe`
+        are looked up here, because WSL does not put Windows binaries on PATH
+        for non-interactive shells.
+      '';
+    };
+
+    # Collects the resources every module contributes, together with the batch
+    # they belong to and the ordering constraints between batches.
+    __resourceBatches = mkOption {
+      type = types.listOf (
+        types.submodule {
+          options = {
+            name = mkOption {
+              type = types.str;
+              description = "Batch name, used by `after` / `before`.";
+            };
+            after = mkOption {
+              type = types.listOf types.str;
+              default = [ ];
+              description = "Run this batch after those batches (unknown names are ignored).";
+            };
+            before = mkOption {
+              type = types.listOf types.str;
+              default = [ ];
+              description = "Run this batch before those batches (unknown names are ignored).";
+            };
+            items = mkOption {
+              type = types.listOf itemType;
+              default = [ ];
+              description = "Resources of this batch, applied in list order.";
+            };
+          };
+        }
+      );
+      default = [ ];
+      internal = true;
+      description = "Resources contributed by the modules of this tree.";
+    };
+  };
+}
