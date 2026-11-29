@@ -8,7 +8,7 @@
 let
   inherit (lib) mkOption types;
 
-  cfg = config.windows;
+  cfg = config;
 
   sanitize = lib.replaceStrings [ "/" "\\" " " ] [ "-" "-" "-" ];
 
@@ -17,9 +17,9 @@ let
     let
       source =
         if value.source == null && value.text == null then
-          throw "nix-windows: windows.home.file.\"${relPath}\" needs either `source` or `text`"
+          throw "nix-windows: home.file.\"${relPath}\" needs either `source` or `text`"
         else if value.source != null && value.text != null then
-          throw "nix-windows: windows.home.file.\"${relPath}\" sets both `source` and `text`"
+          throw "nix-windows: home.file.\"${relPath}\" sets both `source` and `text`"
         else if value.source != null then
           value.source
         else
@@ -34,12 +34,12 @@ let
 
   items =
     if treeType != "home" && cfg.home.file != { } then
-      throw "nix-windows: windows.home.file only exists in windowsHomeConfigurations; a system tree has no Windows home directory to write into"
+      throw "nix-windows: home.file only exists in windowsHomeConfigurations; a system tree has no Windows home directory to write into"
     else
       lib.mapAttrsToList entry cfg.home.file;
 in
 {
-  options.windows.home.file = mkOption {
+  options.home.file = mkOption {
     type = types.attrsOf (
       types.submodule {
         options = {
@@ -65,7 +65,7 @@ in
     '';
     description = ''
       Files to copy into the Windows home directory. The attribute name is the
-      path relative to `windows.home.directory` and may contain "/" to create
+      path relative to `home.directory` and may contain "/" to create
       subdirectories.
 
       Every entry becomes one `file` resource: the copy is skipped when the
@@ -74,7 +74,7 @@ in
   };
 
   config = {
-    windows.__resourceBatches = lib.optional (items != [ ]) {
+    _resourceBatches = lib.optional (items != [ ]) {
       name = "files";
       # herdr-app writes its settings into .config/herdr-app, so its installer
       # (the "herdr-app" batch) goes first.

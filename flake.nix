@@ -21,9 +21,9 @@
           flakeRev = "check";
           modules = [
             {
-              windows.fonts.files = [ "${pkgs.writeText "demo.ttf" "not a real font"}" ];
-              windows.home.file.".config/nix-windows/demo.txt".text = "demo\n";
-              windows.registry."HKCU\\SOFTWARE\\nix-windows-test"."Demo" = "value";
+              fonts.files = [ "${pkgs.writeText "demo.ttf" "not a real font"}" ];
+              home.file.".config/nix-windows/demo.txt".text = "demo\n";
+              registry."HKCU\\SOFTWARE\\nix-windows-test"."Demo" = "value";
             }
           ];
         };

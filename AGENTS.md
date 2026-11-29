@@ -23,6 +23,10 @@ nix run <tree> -- check    # exit 1 on drift (--allow-unknown tolerates unknowns
 Exit codes: `0` up to date, `1` drift or a failed apply, `2` usage or
 environment error.
 
+Options live at the top level of the `windows` class — there is no `windows.`
+prefix inside a tree: `user`, `home.drive`, `home.directory`, `home.file`,
+`fonts.files`, `registry`, `programs.herdr-app`.
+
 ## Working rules
 
 - Run `plan` and `check` freely. Leave `apply` to the human: it writes to
@@ -52,10 +56,10 @@ runs shellcheck, so a broken runner fragment fails the build.
 | `modules/options.nix` | tree identity (`user`, `home.drive`, `home.directory`, `system32`), the resource item type, the batch option |
 | `modules/activation.nix` | batch ordering, resource serialisation, the `deploy` derivation |
 | `modules/runner.sh` | the script itself: modes, read-back, apply, journal |
-| `modules/files.nix` | `windows.home.file.<relative path>` |
-| `modules/registry.nix` | `windows.registry.<key>.<value name>` |
-| `modules/fonts.nix` | `windows.fonts.files` → per-user font install |
-| `modules/herdr-app.nix` | `windows.herdrApp.*`: upstream installer + settings/themes/keys |
+| `modules/files.nix` | `home.file.<relative path>` |
+| `modules/registry.nix` | `registry.<key>.<value name>` |
+| `modules/fonts.nix` | `fonts.files` → per-user font install |
+| `modules/programs/herdr-app.nix` | `programs.herdr-app.*`: upstream installer + settings/themes/keys |
 
 ## The model
 

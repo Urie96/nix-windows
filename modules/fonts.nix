@@ -7,7 +7,7 @@
 let
   inherit (lib) mkOption types;
 
-  cfg = config.windows;
+  cfg = config;
 
   fontRegistryKey = "HKCU\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts";
   fontDir = "${cfg.localAppData}/Microsoft/Windows/Fonts";
@@ -57,7 +57,7 @@ let
   };
 in
 {
-  options.windows.fonts.files = mkOption {
+  options.fonts.files = mkOption {
     type = types.listOf (types.either types.path types.str);
     default = [ ];
     example = lib.literalExpression ''
@@ -81,9 +81,9 @@ in
   };
 
   config = {
-    windows.__resourceBatches =
+    _resourceBatches =
       if treeType != "home" && files != [ ] then
-        throw "nix-windows: windows.fonts only exists in windowsHomeConfigurations; fonts are installed per Windows user"
+        throw "nix-windows: fonts only exists in windowsHomeConfigurations; fonts are installed per Windows user"
       else if invalidType != [ ] then
         throw "nix-windows: unsupported font file(s): ${lib.concatStringsSep ", " invalidType} (only .ttf and .otf)"
       else if duplicates != [ ] then

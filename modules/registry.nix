@@ -7,7 +7,7 @@
 let
   inherit (lib) mkOption types;
 
-  cfg = config.windows;
+  cfg = config;
 
   # HKCU for a per-user tree, HKLM for a machine wide one. Mixing them is the
   # classic mistake, so it is rejected at evaluation time with a message that
@@ -50,7 +50,7 @@ let
       }
     else
       throw ''
-        nix-windows: windows.registry."${key}"."${name}" has an unsupported value.
+        nix-windows: registry."${key}"."${name}" has an unsupported value.
         Use a string (REG_SZ), an integer (REG_DWORD) or { expand = "..."; }
         (REG_EXPAND_SZ). Other registry types are not supported yet.'';
 
@@ -67,13 +67,13 @@ let
   items = lib.concatMap (
     key:
     if !(lib.elem (hiveOf key) allowedHives) then
-      throw "nix-windows: windows.registry.\"${key}\" belongs in ${otherOutput}: this tree only manages ${lib.concatStringsSep " / " allowedHives}"
+      throw "nix-windows: registry.\"${key}\" belongs in ${otherOutput}: this tree only manages ${lib.concatStringsSep " / " allowedHives}"
     else
       lib.mapAttrsToList (entry key) cfg.registry.${key}
   ) (lib.attrNames cfg.registry);
 in
 {
-  options.windows.registry = mkOption {
+  options.registry = mkOption {
     type = types.attrsOf (types.attrsOf types.raw);
     default = { };
     example = lib.literalExpression ''
@@ -98,7 +98,7 @@ in
   };
 
   config = {
-    windows.__resourceBatches = lib.optional (items != [ ]) {
+    _resourceBatches = lib.optional (items != [ ]) {
       name = "registry";
       after = [ "files" ];
       items = items;

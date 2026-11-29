@@ -8,7 +8,7 @@ let
     ../modules/files.nix
     ../modules/registry.nix
     ../modules/fonts.nix
-    ../modules/herdr-app.nix
+    ../modules/programs/herdr-app.nix
   ];
 
   eval =

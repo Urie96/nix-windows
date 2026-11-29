@@ -22,7 +22,7 @@ let
     optional
     ;
 
-  cfg = config.windows;
+  cfg = config;
 
   # ── ordering ──────────────────────────────────────────────────────────────
   # Batches are ordered by `after` / `before`, the same idea as home-manager's
@@ -30,7 +30,7 @@ let
   # does not exist is ignored, so disabling a feature never leaves a dangling
   # edge behind. Names are visited in alphabetical order, which keeps the
   # result stable for a given set of batches.
-  batchList = cfg.__resourceBatches;
+  batchList = cfg._resourceBatches;
 
   byName = listToAttrs (map (b: nameValuePair b.name b) batchList);
 

@@ -7,8 +7,8 @@
 let
   inherit (lib) mkOption types;
 
-  cfg = config.windows;
-  app = cfg.herdrApp;
+  cfg = config;
+  app = cfg.programs.herdr-app;
 
   jsonFormat = pkgs.formats.json { };
 
@@ -30,7 +30,7 @@ let
   };
 in
 {
-  options.windows.herdrApp = {
+  options.programs.herdr-app = {
     enable = mkOption {
       type = types.bool;
       default = false;
@@ -97,7 +97,7 @@ in
   };
 
   config = lib.mkIf app.enable {
-    windows.home.file =
+    home.file =
       lib.mapAttrs' (
         name: path: lib.nameValuePair ".config/herdr-app/themes/${name}.json" { source = path; }
       ) app.themes
@@ -108,14 +108,14 @@ in
         ".config/herdr-app/keys.json".source = jsonFormat.generate "herdr-app-keys.json" app.keys;
       };
 
-    windows.__resourceBatches = [
+    _resourceBatches = [
       {
         name = "herdr-app";
         items = [
           (if cfg.treeType == "home" then
             installItem
           else
-            throw "nix-windows: windows.herdrApp is a per-user application and only exists in windowsHomeConfigurations")
+            throw "nix-windows: programs.herdr-app is a per-user application and only exists in windowsHomeConfigurations")
         ];
       }
     ];

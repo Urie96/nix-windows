@@ -108,7 +108,7 @@ let
   };
 in
 {
-  options.windows = {
+  options = {
     treeName = mkOption {
       type = types.str;
       default = name;
@@ -160,31 +160,31 @@ in
       type = types.nullOr types.str;
       default =
         let
-          user = config.windows.user;
+          user = config.user;
         in
-        if user == null then null else "/mnt/${config.windows.home.drive}/Users/${user}";
+        if user == null then null else "/mnt/${config.home.drive}/Users/${user}";
       description = ''
-        `%USERPROFILE%` as a WSL path. Derived from `windows.user` and
-        `windows.home.drive` by default; set it when the Windows profile does
+        `%USERPROFILE%` as a WSL path. Derived from `user` and
+        `home.drive` by default; set it when the Windows profile does
         not live in the usual place.
       '';
     };
 
     localAppData = mkOption {
       type = types.str;
-      default = "${toString config.windows.home.directory}/AppData/Local";
+      default = "${toString config.home.directory}/AppData/Local";
       description = "`%LOCALAPPDATA%` as a WSL path (home trees only).";
     };
 
     programData = mkOption {
       type = types.str;
-      default = "/mnt/${config.windows.home.drive}/ProgramData";
+      default = "/mnt/${config.home.drive}/ProgramData";
       description = "`%ProgramData%` as a WSL path (used by system trees).";
     };
 
     system32 = mkOption {
       type = types.str;
-      default = "/mnt/${config.windows.home.drive}/Windows/System32";
+      default = "/mnt/${config.home.drive}/Windows/System32";
       description = ''
         `%SystemRoot%\System32` as a WSL path. `reg.exe` and `powershell.exe`
         are looked up here, because WSL does not put Windows binaries on PATH
@@ -194,7 +194,7 @@ in
 
     # Collects the resources every module contributes, together with the batch
     # they belong to and the ordering constraints between batches.
-    __resourceBatches = mkOption {
+    _resourceBatches = mkOption {
       type = types.listOf (
         types.submodule {
           options = {
