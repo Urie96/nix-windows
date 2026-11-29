@@ -51,6 +51,23 @@ let
         description = "Store path the file content comes from (kind = file).";
       };
 
+      onChange = mkOption {
+        type = types.nullOr (types.either types.path types.package);
+        default = null;
+        description = ''
+          Executable to run after this file was written (kind = file). It runs
+          only when the file actually changed, never when it was already in
+          place, and never from `plan` or `check`. The target path is passed as
+          the first argument and `$windows_home` is in the environment.
+
+          There is no read-back for it: nothing can tell a later `check` that
+          the hook did not run, and a hook that fails is not retried by the next
+          `apply` (the file is in place, so no change fires it again). Keep it
+          idempotent, and pair it with a `script` resource that has a `probe`
+          when the effect has to be re-established on its own.
+        '';
+      };
+
       regKey = mkOption {
         type = types.nullOr types.str;
         default = null;

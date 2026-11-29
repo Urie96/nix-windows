@@ -11,7 +11,7 @@
 # so empty fields survive
 # (NIX_WINDOWS_DATA) generated at evaluation time, one record per line:
 #
-#   file      key  target  source  -       -      -
+#   file      key  target  source  onChange  -      -
 #   registry  key  key     name    type    value  -
 #   script    key  probe   script  -       -      -
 #   winget    key  id      source  scope   -      -
@@ -19,6 +19,8 @@
 # Keeping the data out of the script is what makes this file shellcheckable
 # and keeps the semantics of each kind written down exactly once:
 #   - a file is in place when its content compares equal,
+#     and its `onChange` hook runs only in apply, and only when the write
+#     actually happened -- a file already in place has nothing to react to.
 #   - a registry value is in place when `reg query` reports the same type and
 #     the same value,
 #   - a script is in place when its `probe` exits 0 (empty probe = unknown),
@@ -114,8 +116,10 @@ init() {
   fi
 
   # Short alias used by resource probes and apply snippets, so a probe reads
-  # like `test -e "$windows_home/..."`. Empty for system trees.
+  # like `test -e "$windows_home/..."`. Empty for system trees. Exported so a
+  # file's onChange hook, which is a child process, sees it too.
   windows_home=$NIX_WINDOWS_HOME
+  export windows_home
 
   if [ "$NIX_WINDOWS_TREE_TYPE" = "home" ]; then
     if [ -z "$windows_home" ] || [ ! -d "$windows_home" ]; then
@@ -447,6 +451,14 @@ apply_item() {
       # map that onto an NTFS read-only attribute.
       if install -m 0644 "$b" "$a"; then
         log "  wrote $key"
+        # Only a write fires the hook: a file that is already in place has
+        # nothing to react to. There is no read-back for the hook, so a failure
+        # is reported and the journal is left alone, but the next apply will
+        # not run it again -- the file no longer differs.
+        if [ -n "$c" ]; then
+          log "  running onChange for $key"
+          "$c" "$a" || fail "$key: onChange failed ($c)"
+        fi
       else
         fail "failed to write $key ($a)"
       fi

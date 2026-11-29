@@ -122,8 +122,12 @@ let
             item.key
             (requireField item "target" item.target)
             (toString (storeCopy (requireField item "source" item.source)))
+            (if item.onChange == null then "" else toString (storeCopy item.onChange))
           ]
-          ++ empty
+          ++ [
+            ""
+            ""
+          ]
         else if item.kind == "registry" then
           [
             "registry"

@@ -30,6 +30,7 @@ let
       key = "file:${relPath}";
       target = "${cfg.home.directory}/${relPath}";
       inherit source;
+      inherit (value) onChange;
     };
 
   items =
@@ -48,6 +49,24 @@ in
             default = null;
             description = "File to copy, relative to the Windows home directory being its target.";
           };
+
+          onChange = mkOption {
+            type = types.nullOr (types.either types.path types.package);
+            default = null;
+            description = ''
+              Executable to run right after this file was written, and only
+              then: an `apply` that finds the content already in place does not
+              run it, and neither `plan` nor `check` ever do. Handy for the
+              half of a change that is not a file -- restarting the program
+              that reads it, for example.
+
+              The target path is passed as the first argument and
+              `$windows_home` is in the environment. Nothing can read the hook
+              back, so a failing hook is reported but never retried; keep it
+              idempotent.
+            '';
+          };
+
           text = mkOption {
             type = types.nullOr types.str;
             default = null;

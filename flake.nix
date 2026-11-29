@@ -23,6 +23,13 @@
             {
               fonts.files = [ "${pkgs.writeText "demo.ttf" "not a real font"}" ];
               home.file.".config/nix-windows/demo.txt".text = "demo\n";
+              # An onChange hook is just another store path in the same resource
+              # row; the demo tree only has to carry one so the field is
+              # serialized by the checks (nothing here is ever applied).
+              home.file.".config/nix-windows/demo.txt".onChange =
+                pkgs.writeShellScript "nix-windows-demo-onchange" ''
+                  echo "demo.txt changed"
+                '';
               registry."HKCU\\SOFTWARE\\nix-windows-test"."Demo" = "value";
               winget.packages."7zip.7zip" = { };
               winget.packages."Microsoft.VCRedist.2015+.x64".scope = "machine";

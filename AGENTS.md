@@ -72,7 +72,12 @@ journal) + the fields of that kind. Modules produce batches of resources with
 sorts them and writes the flattened list to a data file. The runner reads that
 file and implements the semantics of each kind exactly once:
 
-- `file` — in place when `cmp` compares equal to its store path.
+- `file` — in place when `cmp` compares equal to its store path. Its optional
+  `onChange` hook runs only during `apply`, and only when the write actually
+  happened: a file already in place has nothing to react to, so `plan` and
+  `check` ignore the hook and a failing one is not retried by the next apply.
+  It is for the half of a change that is not a file — restarting the program
+  that reads it.
 - `registry` — in place when `reg query` reports the same type and value. The
   comparison is positional, so a localized Windows build still works.
 - `script` — in place when its `probe` exits 0. No probe means "cannot be read
