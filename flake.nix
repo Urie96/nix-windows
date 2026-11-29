@@ -24,6 +24,17 @@
               fonts.files = [ "${pkgs.writeText "demo.ttf" "not a real font"}" ];
               home.file.".config/nix-windows/demo.txt".text = "demo\n";
               registry."HKCU\\SOFTWARE\\nix-windows-test"."Demo" = "value";
+              wsl.config = {
+                wsl2 = {
+                  networkingMode = "mirrored";
+                  autoProxy = false;
+                  ignoredPorts = [
+                    3000
+                    8080
+                  ];
+                };
+                experimental.autoMemoryReclaim = "gradual";
+              };
             }
           ];
         };
@@ -32,8 +43,7 @@
       inherit lib;
 
       checks = eachSystem (system: {
-        default =
-          (demoHome nixpkgs.legacyPackages.${system}).config.system.build.deploy;
+        default = (demoHome nixpkgs.legacyPackages.${system}).config.system.build.deploy;
         empty-home =
           (lib.mkWindowsHome {
             name = "demo@wsl";
@@ -47,5 +57,17 @@
       });
 
       formatter = eachSystem (system: nixpkgs.legacyPackages.${system}.nixfmt-rfc-style);
+
+      # What `wsl.config` renders to, so a change in the format is visible as
+      # the content of `nix build .#wslconfig`'s result.
+      packages = eachSystem (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          wslconfig = pkgs.writeText "demo.wslconfig" (demoHome pkgs).config.home.file.".wslconfig".text;
+        }
+      );
     };
 }

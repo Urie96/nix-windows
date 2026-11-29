@@ -25,7 +25,7 @@ environment error.
 
 Options live at the top level of the `windows` class — there is no `windows.`
 prefix inside a tree: `user`, `home.drive`, `home.directory`, `home.file`,
-`fonts.files`, `registry`, `programs.herdr-app`.
+`fonts.files`, `registry`, `wsl.config`, `programs.herdr-app`.
 
 ## Working rules
 
@@ -59,6 +59,7 @@ runs shellcheck, so a broken runner fragment fails the build.
 | `modules/files.nix` | `home.file.<relative path>` |
 | `modules/registry.nix` | `registry.<key>.<value name>` |
 | `modules/fonts.nix` | `fonts.files` → per-user font install |
+| `modules/wslconfig.nix` | `wsl.config` → `%USERPROFILE%\.wslconfig`, rendered as INI with CRLF |
 | `modules/programs/herdr-app.nix` | `programs.herdr-app.*`: upstream installer + settings/themes/keys |
 
 ## The model
@@ -83,6 +84,13 @@ a newline; `activation.nix` rejects those at evaluation time.
 A file source that is a plain path (rather than a derivation) is passed through
 `builtins.path`, so it becomes a real dependency and an unreadable source fails
 at evaluation time instead of at `plan` time.
+
+`wsl.config` is sugar over `file`: it renders `%USERPROFILE%\.wslconfig` itself
+rather than going through a generic INI generator, because WSL's parser takes
+values unquoted and unescaped, splits a few of them on commas, and expects the
+lowercase `true`/`false`. It writes CRLF and a trailing newline so taking over
+an existing, hand-written file does not show up as drift. Setting
+`home.file.".wslconfig"` overrides the rendered text.
 
 ### The journal
 

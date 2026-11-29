@@ -8,6 +8,7 @@ let
     ../modules/files.nix
     ../modules/registry.nix
     ../modules/fonts.nix
+    ../modules/wslconfig.nix
     ../modules/programs/herdr-app.nix
   ];
 
