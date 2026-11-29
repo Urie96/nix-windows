@@ -302,8 +302,14 @@ winget_run() {
 }
 
 # Drops the cached export, so the next read sees what an install changed.
+#
+# It is cleared by assigning an empty array, not with `unset 'WINGET_VERSION[@]'`:
+# on bash 5.3 that leaves every element in place (measured), so the cached set
+# would only ever grow and a package this run already uninstalled would keep
+# reading back as installed -- an uninstall would report a failure after doing
+# its job, and the journal would never be written.
 winget_forget() {
-  unset 'WINGET_VERSION[@]'
+  WINGET_VERSION=()
   WINGET_LOADED=0
   WINGET_OK=0
 }

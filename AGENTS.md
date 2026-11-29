@@ -83,6 +83,9 @@ file and implements the semantics of each kind exactly once:
   runs once per invocation, not once per package, and is written to a Windows
   path, so `activation.nix` names the temporary file twice — once for WSL,
   once for `winget`. It carries the installed version, which nothing uses yet.
+  `winget_forget` clears the parsed copy with `WINGET_VERSION=()`: on bash 5.3
+  `unset 'WINGET_VERSION[@]'` is a silent no-op, so the copy would only grow and
+  every uninstall in the same run would read back as still installed.
 
 Scope note: `scope = "machine"` writes HKLM, so `apply` starts exactly that
 package through PowerShell's `Start-Process -Verb RunAs` — one UAC prompt per
