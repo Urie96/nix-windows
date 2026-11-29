@@ -13,6 +13,7 @@ let
     concatStringsSep
     escapeShellArg
     filter
+    hasPrefix
     hasInfix
     head
     length
@@ -20,6 +21,9 @@ let
     map
     nameValuePair
     optional
+    removePrefix
+    replaceStrings
+    toUpper
     ;
 
   cfg = config;
@@ -132,6 +136,16 @@ let
             (requireField item "regValue" item.regValue)
             ""
           ]
+        else if item.kind == "winget" then
+          [
+            "winget"
+            item.key
+            (requireField item "packageId" item.packageId)
+            (if item.packageSource == null then "" else item.packageSource)
+            (requireField item "packageScope" item.packageScope)
+            ""
+            ""
+          ]
         else
           [
             "script"
@@ -144,6 +158,31 @@ let
     map (safe item "field") out;
 
   duplicateKeys = filter (k: length (filter (i: i.key == k) orderedItems) > 1) (map (i: i.key) orderedItems);
+
+  # ── winget ──────────────────────────────────────────────
+  # `winget export` writes its JSON to a Windows path, so the same temporary
+  # file has to be named twice: once the way WSL sees it, once the way winget
+  # does. A fixed name per tree is enough -- two runs of the same tree want the
+  # same file, and it is overwritten every run.
+  hasWinget = filter (i: i.kind == "winget") orderedItems != [ ];
+
+  # Windows style path of a WSL path under the Windows home directory. Only the
+  # drive letter turns one into the other; there is no `wslpath` at run time.
+  windowsPrefix = "/mnt/${cfg.home.drive}/";
+
+  toWindowsPath =
+    path:
+    if hasPrefix windowsPrefix path then
+      "${toUpper cfg.home.drive}:\\" + replaceStrings [ "/" ] [ "\\" ] (removePrefix windowsPrefix path)
+    else
+      throw "nix-windows: cannot express ${path} as a Windows path (expected it below ${windowsPrefix})";
+
+  exportName = "nix-windows-${replaceStrings [ "/" "\\" " " ] [ "-" "-" "-" ] name}-winget.json";
+
+  exportFile = if hasWinget then "${cfg.localAppData}/Temp/${exportName}" else "";
+
+  exportFileWindows =
+    if hasWinget then "${toWindowsPath "${cfg.localAppData}/Temp"}\\${exportName}" else "";
 
   dataFile = pkgs.writeText "nix-windows-${name}-resources.tsv" (
     if duplicateKeys != [ ] then
@@ -166,6 +205,7 @@ let
       pkgs.coreutils
       pkgs.diffutils
       pkgs.gawk
+      pkgs.jq
     ];
     text = ''
       # Exported because script resources run child processes that may want to
@@ -179,6 +219,16 @@ let
       export NIX_WINDOWS_TREE=${escapeShellArg name}
       export NIX_WINDOWS_TREE_TYPE=${escapeShellArg cfg.treeType}
       export NIX_WINDOWS_REV=${escapeShellArg flakeRev}
+
+      # winget.exe is an app execution alias, not a file on PATH, and WSL does
+      # not put the Windows PATH on offer for non-interactive shells. The alias
+      # resolves when it is called by its full path (measured on 1.30.310).
+      export NIX_WINDOWS_WINGET=${
+        escapeShellArg (if cfg.winget.executable == null then "" else cfg.winget.executable)
+      }
+      export NIX_WINDOWS_WINGET_TIMEOUT=${escapeShellArg (toString cfg.winget.timeout)}
+      export NIX_WINDOWS_WINGET_EXPORT=${escapeShellArg exportFile}
+      export NIX_WINDOWS_WINGET_EXPORT_WIN=${escapeShellArg exportFileWindows}
 
       ${builtins.readFile ./runner.sh}
     '';

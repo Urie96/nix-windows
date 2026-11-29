@@ -24,6 +24,7 @@
               fonts.files = [ "${pkgs.writeText "demo.ttf" "not a real font"}" ];
               home.file.".config/nix-windows/demo.txt".text = "demo\n";
               registry."HKCU\\SOFTWARE\\nix-windows-test"."Demo" = "value";
+              winget.packages."7zip.7zip" = { };
               wsl.config = {
                 wsl2 = {
                   networkingMode = "mirrored";

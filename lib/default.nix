@@ -9,6 +9,7 @@ let
     ../modules/registry.nix
     ../modules/fonts.nix
     ../modules/wslconfig.nix
+    ../modules/winget.nix
     ../modules/programs/herdr-app.nix
   ];
 

@@ -25,6 +25,7 @@ let
           "file"
           "registry"
           "script"
+          "winget"
         ];
         description = "What this resource is.";
       };
@@ -103,6 +104,34 @@ let
         type = types.nullOr (types.either types.path types.str);
         default = null;
         description = "Store path of an executable to run (kind = script).";
+      };
+
+      packageId = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = ''
+          Package id as winget knows it, matched exactly, for example
+          "7zip.7zip" (kind = winget).
+        '';
+      };
+
+      packageSource = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = ''
+          Winget source name (kind = winget). Empty means the machine's own
+          default source, which is also what a plain `winget install` does.
+        '';
+      };
+
+      packageScope = mkOption {
+        type = types.nullOr (types.enum [ "user" ]);
+        default = null;
+        description = ''
+          Install scope (kind = winget). Only "user" exists: installing
+          machine wide needs one elevation prompt, which a home tree does not
+          have, and a system tree cannot apply yet.
+        '';
       };
     };
   };

@@ -14,13 +14,20 @@
 #   file      key  target  source  -       -      -
 #   registry  key  key     name    type    value  -
 #   script    key  probe   script  -       -      -
+#   winget    key  id      source  scope   -      -
 #
 # Keeping the data out of the script is what makes this file shellcheckable
 # and keeps the semantics of each kind written down exactly once:
 #   - a file is in place when its content compares equal,
 #   - a registry value is in place when `reg query` reports the same type and
 #     the same value,
-#   - a script is in place when its `probe` exits 0 (empty probe = unknown).
+#   - a script is in place when its `probe` exits 0 (empty probe = unknown),
+#   - a winget package is in place when its id appears in `winget export`.
+#
+# winget is read back through `winget export` rather than `winget list`: `list
+# --id X --exact` exits 0 whether or not the package is installed (measured on
+# 1.30.310), and its output is localized. `export` writes JSON, needs one call
+# for the whole tree, and carries the installed version for free.
 #
 # The journal ("what this tree wrote last time") is a copy of the data file
 # with a small header, stored in %LOCALAPPDATA%\nix-windows\journal.tsv. It
@@ -223,6 +230,98 @@ registry_state() {
   return 0
 }
 
+# ── winget ─────────────────────────────────────────────────────────────────
+# One `winget export` per run, not one `winget list` per package: the export is
+# JSON (nothing to localize), covers every declared package in one call, and
+# carries the installed version for free.
+declare -A WINGET_VERSION=()
+WINGET_LOADED=0 # 1 once the export was attempted, so it never runs twice
+WINGET_OK=0     # 0 when the export failed: every winget resource is then unknown
+
+require_winget() {
+  if [ -z "$NIX_WINDOWS_WINGET" ] || [ ! -e "$NIX_WINDOWS_WINGET" ]; then
+    die "cannot find winget.exe at ${NIX_WINDOWS_WINGET:-<unset>} (this must run inside WSL, with App Installer installed)"
+  fi
+}
+
+# Drops the cached export, so the next read sees what an install changed.
+winget_forget() {
+  unset 'WINGET_VERSION[@]'
+  WINGET_LOADED=0
+  WINGET_OK=0
+}
+
+# `winget export` accepts exactly one `--source`. When every declared package
+# names the same source, export only that one (about a second); when they
+# disagree, export the machine's whole default set and let each install pick
+# its source.
+winget_export_source() {
+  local i source
+  local seen=
+  for i in "${!R_KIND[@]}"; do
+    [ "${R_KIND[$i]}" = "winget" ] || continue
+    source=${R_B[$i]}
+    [ -n "$source" ] || continue
+    if [ -z "$seen" ]; then
+      seen=$source
+    elif [ "$source" != "$seen" ]; then
+      return 0
+    fi
+  done
+  printf '%s' "$seen"
+}
+
+winget_load() {
+  local id version source
+  local args=(
+    export
+    --output "$NIX_WINDOWS_WINGET_EXPORT_WIN"
+    --include-versions
+    --accept-source-agreements
+    --disable-interactivity
+  )
+  if [ "$WINGET_LOADED" -eq 1 ]; then
+    return 0
+  fi
+  WINGET_LOADED=1
+  require_winget
+  source=$(winget_export_source)
+  if [ -n "$source" ]; then
+    args+=(--source "$source")
+  fi
+  rm -f "$NIX_WINDOWS_WINGET_EXPORT"
+  if ! "$NIX_WINDOWS_WINGET" "${args[@]}" >/dev/null 2>&1; then
+    warn "winget export failed; winget resources cannot be read back"
+    return 0
+  fi
+  if [ ! -f "$NIX_WINDOWS_WINGET_EXPORT" ]; then
+    warn "winget export wrote no file to $NIX_WINDOWS_WINGET_EXPORT; winget resources cannot be read back"
+    return 0
+  fi
+  WINGET_OK=1
+  # Package ids are case insensitive; the export prints them canonically.
+  while IFS=$'\t' read -r id version; do
+    if [ -n "$id" ]; then
+      WINGET_VERSION[${id,,}]=$version
+    fi
+  done < <(jq -r '.Sources[]?.Packages[]? | "\(.PackageIdentifier)\t\(.Version // "")"' "$NIX_WINDOWS_WINGET_EXPORT" 2>/dev/null)
+}
+
+winget_state() {
+  local id=$1
+  STATE=unknown
+  winget_load
+  if [ "$WINGET_OK" -eq 0 ]; then
+    return 0
+  fi
+  if [ -n "${WINGET_VERSION[${id,,}]+present}" ]; then
+    STATE=same
+  else
+    STATE=missing
+  fi
+  return 0
+}
+
 state_of() {
   local kind=$1 a=$2 b=$3 c=$4 d=$5
   STATE=same
@@ -245,6 +344,9 @@ state_of() {
       else
         STATE=missing
       fi
+      ;;
+    winget)
+      winget_state "$a"
       ;;
     *)
       die "unknown resource kind: $kind"
@@ -298,6 +400,54 @@ apply_item() {
         fail "$key failed (see the output above)"
       fi
       ;;
+    winget)
+      apply_winget "$key" "$a" "$b" "$c"
+      ;;
+  esac
+}
+
+# winget reports HRESULTs and bash sees only the low byte of one, so the code is
+# logged and never trusted: the install counts as done when the read-back sees
+# the package afterwards. A code in the benign list means winget itself thinks
+# it succeeded (already installed, nothing to do, a reboot finishes it) even
+# though the export does not list the package -- that is a warning, not a
+# failure, because retrying it every run would never converge.
+apply_winget() {
+  local key=$1 id=$2 source=$3 scope=$4 code=0
+  local args=(
+    install
+    --id "$id"
+    --exact
+    --scope "$scope"
+    --silent
+    --no-upgrade
+    --accept-package-agreements
+    --accept-source-agreements
+    --disable-interactivity
+  )
+  if [ -n "$source" ]; then
+    args+=(--source "$source")
+  fi
+  require_winget
+  log "  installing $key"
+  # No UAC prompt can be answered from here: `--disable-interactivity` turns
+  # one into an error instead of a dialog that would hang until the timeout.
+  timeout "$NIX_WINDOWS_WINGET_TIMEOUT" "$NIX_WINDOWS_WINGET" "${args[@]}" || code=$?
+  winget_forget
+  winget_state "$id"
+  if [ "$STATE" = "same" ]; then
+    log "  installed $key"
+    return 0
+  fi
+  case "$code" in
+    0 | 9 | 13 | 43 | 97)
+      # 0x0 and 0x8A150109 (a reboot finishes it), 0x8A15010D, 0x8A15002B,
+      # 0x8A150061 truncated to their low byte.
+      warn "$key: winget reported success (exit $code) but the read-back does not list it"
+      ;;
+    *)
+      fail "$key: winget install failed (exit $code, winget logs in %LOCALAPPDATA%\\Microsoft\\WinGet\\Logs)"
+      ;;
   esac
 }
 
@@ -310,6 +460,11 @@ obsolete_present() {
     registry)
       require_reg
       reg.exe query "$a" /v "$b" >/dev/null 2>&1
+      ;;
+    winget)
+      # The journal keeps the package id in the same field read-back uses.
+      winget_state "$a"
+      [ "$STATE" = "same" ]
       ;;
     *)
       # script resources cannot be undone, so they are never reported.
@@ -334,6 +489,17 @@ remove_entry() {
         log "  removed $key"
       else
         fail "failed to remove registry value $key"
+      fi
+      ;;
+    winget)
+      require_winget
+      if timeout "$NIX_WINDOWS_WINGET_TIMEOUT" "$NIX_WINDOWS_WINGET" uninstall \
+        --id "$a" --exact --silent \
+        --accept-source-agreements --disable-interactivity >/dev/null; then
+        log "  removed $key"
+        winget_forget
+      else
+        fail "failed to uninstall $key"
       fi
       ;;
   esac

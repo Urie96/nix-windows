@@ -25,7 +25,8 @@ environment error.
 
 Options live at the top level of the `windows` class — there is no `windows.`
 prefix inside a tree: `user`, `home.drive`, `home.directory`, `home.file`,
-`fonts.files`, `registry`, `wsl.config`, `programs.herdr-app`.
+`fonts.files`, `registry`, `winget.packages`, `wsl.config`,
+`programs.herdr-app`.
 
 ## Working rules
 
@@ -59,6 +60,7 @@ runs shellcheck, so a broken runner fragment fails the build.
 | `modules/files.nix` | `home.file.<relative path>` |
 | `modules/registry.nix` | `registry.<key>.<value name>` |
 | `modules/fonts.nix` | `fonts.files` → per-user font install |
+| `modules/winget.nix` | `winget.packages.<id>` → per-user `winget install` |
 | `modules/wslconfig.nix` | `wsl.config` → `%USERPROFILE%\.wslconfig`, rendered as INI with CRLF |
 | `modules/programs/herdr-app.nix` | `programs.herdr-app.*`: upstream installer + settings/themes/keys |
 
@@ -75,6 +77,20 @@ file and implements the semantics of each kind exactly once:
   comparison is positional, so a localized Windows build still works.
 - `script` — in place when its `probe` exits 0. No probe means "cannot be read
   back": `plan` prints `?`, `check` fails unless `--allow-unknown`.
+- `winget` — in place when the package id appears in `winget export`'s JSON.
+  Not `winget list`: `list --id X --exact` exits 0 whether or not the package
+  is installed (measured on 1.30.310) and its output is localized. The export
+  runs once per invocation, not once per package, and is written to a Windows
+  path, so `activation.nix` names the temporary file twice — once for WSL,
+  once for `winget`. It carries the installed version, which nothing uses yet.
+
+Scope note: `winget install --scope machine` needs one elevation prompt, which
+a home tree never has and a system tree cannot apply yet, so `scope` only
+accepts `user`. `--no-upgrade` means a package that updates itself is left
+alone. Declaring `source` is optional but makes `plan` and `check` about ten
+times faster: `winget export` takes one `--source`, so a tree whose packages
+all name the same one exports only that source; a tree that leaves it unset
+exports every configured source.
 
 Fields are separated by `0x1f`, not tabs: bash treats a tab in `IFS` as
 whitespace and collapses runs of it, which would eat the empty fields (a script
@@ -103,8 +119,8 @@ It exists for one comparison: `plan` and `check` diff **desired** (this
 repository) against **recorded** (journal) against **actual** (read-back). The
 third column is what makes deletion possible — a resource that disappears from
 the configuration is removed only when the journal proves it was ours. Without
-it, apply could only ever add and update, and a stale font or registry value
-would live forever.
+it, apply could only ever add and update, and a stale font, registry value or
+installed package would live forever.
 
 ## Adding a resource kind
 
@@ -127,6 +143,27 @@ generated script into `%ProgramFiles%\nix-windows`, re-apply the ACL each run
 (the elevated process inherits no `PATH` and reads `\\wsl.localhost` poorly).
 Scope mismatches are rejected at evaluation time: an `HKLM` key in a home tree
 (or the reverse) names the output it belongs to.
+
+## Prior art
+
+Three repositories were read while designing this one, and are the first place to
+look when adding a feature. Nothing is vendored from them; they are references,
+not dependencies. Check them before inventing a shape — and check what they do
+differently, because each made a different call on the same questions.
+
+| repository | shape | look at it for |
+| --- | --- | --- |
+| [yoshintame/nix-win](https://github.com/yoshintame/nix-win) | NixOS module inside NixOS-WSL; renders native `.cmd` / `.ps1` and applies with `windows-rebuild switch\|check` | elevation and staging (`module/rebuild/`), read-back compared with `compare.awk`, registry across other users' loaded hives, services, firewall, capabilities, power, scheduled tasks, winget with signature checks, typed `defaults.*` tweaks over raw registry, threat model |
+| [calebstewart/winpkgs](https://github.com/calebstewart/winpkgs) | `windowsConfigurations` + `windowsHomeConfigurations` in the nix-darwin shape; the closure carries a PowerShell runtime | generations, rollback and GC (`runtime/`), home-manager modules reused under a cross `pkgs`, nixpkgs↔winget id overlay, fonts from Nix packages, optional features, local groups, installer that needs no WSL, `DESIGN.md` |
+| [anko9801/nix-windows](https://github.com/anko9801/nix-windows) | `lib.mkNixWindows` on `evalModules`, closest to this repository's layout | typed per-program modules (`modules/`), `windows.file` with content hashes and stale-file cleanup, `lib/dag.nix` ordering, assertions, scoop and winget |
+
+Each remains a live source of option names and of Windows-side argument
+handling; read the code, not only the README, when the question is how a
+particular `reg` / `sc` / `winget` / ACL call is spelled. Divergence is
+intentional in at least two places: they apply with a PowerShell runtime and
+keep generations, while this repository serialises resources to a data file and
+reads them with one bash implementation — and only this repository keeps a
+journal to decide what may be deleted.
 
 ## Consuming this flake
 

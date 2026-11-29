@@ -1,7 +1,7 @@
 # nix-windows
 
 Declarative management of the Windows side of a WSL2 machine: files under
-`%USERPROFILE%`, per-user fonts, registry values, installers.
+`%USERPROFILE%`, per-user fonts, registry values, winget packages, installers.
 
 ```bash
 nix run .#checks.x86_64-linux.default -- plan
