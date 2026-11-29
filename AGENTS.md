@@ -97,6 +97,19 @@ kept to `[A-Za-z0-9._+@-]` at evaluation time: a machine wide install crosses
 the PowerShell boundary as one command line, so an id with a space or a quote
 would not survive it.
 
+A removal is judged like an install: the exit code is logged and the read-back
+decides, so an uninstaller that returns non-zero after it has already done the
+work counts as removed instead of being retried on every apply. When the export
+still lists the package afterwards, the failure message carries the exit code,
+and one of those codes is spelled out: `0x800401F5` means winget found the
+Add/Remove Programs entry but could not start the uninstaller it names — which
+is what a leftover key for a program whose files are already gone looks like.
+That case cannot converge on its own; the leftover key has to be deleted by
+hand (`reg delete
+"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\<name>"
+/f`, elevated), after which the export stops listing it and the next apply
+records a journal without it.
+
 `--no-upgrade` means a package that updates itself is left alone. Declaring
 `source` is optional but makes `plan` and `check` about ten times faster:
 `winget export` takes one `--source`, so a tree whose packages all name the

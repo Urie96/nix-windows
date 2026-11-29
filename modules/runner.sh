@@ -560,7 +560,7 @@ remove_entry() {
       # machine wide is removed with the same elevation it was installed with.
       # A user scope uninstall passes no `--scope` at all: filtering by it would
       # also skip a package winget cannot attribute to either scope.
-      local scope=${c:-user}
+      local scope=${c:-user} code=0
       local args=(uninstall --id "$a" --exact --silent --accept-source-agreements --disable-interactivity)
       require_winget
       if [ "$scope" = "machine" ]; then
@@ -569,12 +569,36 @@ remove_entry() {
       else
         log "  uninstalling $key"
       fi
-      if winget_run "$scope" "${args[@]}"; then
-        log "  removed $key"
-        winget_forget
-      else
-        fail "failed to uninstall $key"
+      winget_run "$scope" "${args[@]}" || code=$?
+      # Removals are decided exactly like installs: the code is logged and the
+      # read-back is what counts. An uninstaller that returns non-zero after it
+      # has already removed the package must not be retried on every apply.
+      winget_forget
+      winget_state "$a"
+      if [ "$STATE" = "missing" ]; then
+        if [ "$code" -eq 0 ]; then
+          log "  removed $key"
+        else
+          log "  removed $key (winget exited $code after doing it)"
+        fi
+        return 0
       fi
+      local why="failed to uninstall $key (exit $code"
+      if [ "$STATE" = "unknown" ]; then
+        why="$why, and the read-back cannot reach the package either"
+      fi
+      why="$why)"
+      case "$code" in
+        245)
+          # 0x800401F5 (CO_E_APPNOTFOUND) truncated to its low byte: winget
+          # found the entry, but the uninstaller it names could not be started.
+          # An Add/Remove Programs key left behind by a program whose files are
+          # already gone looks exactly like this. The low byte is a hint, not an
+          # identification: other HRESULTs share it.
+          why="$why, probably 0x800401F5 \"application not found\": the uninstaller named by the Add/Remove Programs entry is missing, so the entry is a leftover (look for it under HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall)"
+          ;;
+      esac
+      fail "$why"
       ;;
   esac
 }
