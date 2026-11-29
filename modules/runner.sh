@@ -252,21 +252,23 @@ winget_forget() {
 }
 
 # `winget export` accepts exactly one `--source`. When every declared package
-# names the same source, export only that one (about a second); when they
-# disagree, export the machine's whole default set and let each install pick
-# its source.
+# names the same source, export only that one (about a second); otherwise
+# export the machine's whole default set and let each install pick its source.
+#
+# A package that names no source may come from any of them, so it rules out
+# narrowing the export exactly like a second, disagreeing source does. Skipping
+# it instead would let one `source = "msstore"` package pin the export to the
+# Store and make every unsourced package read back as missing.
 winget_export_source() {
   local i source
   local seen=
   for i in "${!R_KIND[@]}"; do
     [ "${R_KIND[$i]}" = "winget" ] || continue
     source=${R_B[$i]}
-    [ -n "$source" ] || continue
-    if [ -z "$seen" ]; then
-      seen=$source
-    elif [ "$source" != "$seen" ]; then
+    if [ -z "$source" ] || { [ -n "$seen" ] && [ "$source" != "$seen" ]; }; then
       return 0
     fi
+    seen=$source
   done
   printf '%s' "$seen"
 }
