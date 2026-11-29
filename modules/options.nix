@@ -125,12 +125,17 @@ let
       };
 
       packageScope = mkOption {
-        type = types.nullOr (types.enum [ "user" ]);
+        type = types.nullOr (
+          types.enum [
+            "user"
+            "machine"
+          ]
+        );
         default = null;
         description = ''
-          Install scope (kind = winget). Only "user" exists: installing
-          machine wide needs one elevation prompt, which a home tree does not
-          have, and a system tree cannot apply yet.
+          Install scope (kind = winget). `machine` writes HKLM and raises one
+          UAC prompt during apply; the read-back cannot tell the two scopes
+          apart, since `winget export` lists packages, not their scope.
         '';
       };
     };

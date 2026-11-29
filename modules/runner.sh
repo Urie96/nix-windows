@@ -29,6 +29,10 @@
 # 1.30.310), and its output is localized. `export` writes JSON, needs one call
 # for the whole tree, and carries the installed version for free.
 #
+# A `scope = machine` package writes HKLM and is started through PowerShell's
+# `Start-Process -Verb RunAs`, which raises the UAC prompt on the Windows
+# desktop; nothing else about it differs. `plan` and `check` never elevate.
+#
 # The journal ("what this tree wrote last time") is a copy of the data file
 # with a small header, stored in %LOCALAPPDATA%\nix-windows\journal.tsv. It
 # exists for one reason: without it, a resource that disappears from the Nix
@@ -157,15 +161,16 @@ J_KIND=()
 J_KEY=()
 J_A=()
 J_B=()
+J_C=()
 
 load_journal() {
-  local kind key a b _
+  local kind key a b c _
   if [ ! -f "$journal" ]; then
     # No journal yet: nothing is known to be ours, so nothing can be cleaned
     # up. The three-way comparison degrades to "desired vs actual".
     return 0
   fi
-  while IFS=$'\x1f' read -r kind key a b _; do
+  while IFS=$'\x1f' read -r kind key a b c _; do
     case "$kind" in
       "" | "#"*) continue ;;
     esac
@@ -173,6 +178,7 @@ load_journal() {
     J_KEY+=("$key")
     J_A+=("$a")
     J_B+=("$b")
+    J_C+=("$c")
   done <"$journal"
 }
 
@@ -241,6 +247,57 @@ WINGET_OK=0     # 0 when the export failed: every winget resource is then unknow
 require_winget() {
   if [ -z "$NIX_WINDOWS_WINGET" ] || [ ! -e "$NIX_WINDOWS_WINGET" ]; then
     die "cannot find winget.exe at ${NIX_WINDOWS_WINGET:-<unset>} (this must run inside WSL, with App Installer installed)"
+  fi
+}
+
+require_powershell() {
+  if [ -z "$NIX_WINDOWS_POWERSHELL" ] || [ ! -e "$NIX_WINDOWS_POWERSHELL" ]; then
+    die "cannot find powershell.exe at ${NIX_WINDOWS_POWERSHELL:-<unset>} (needed to elevate a machine wide winget install)"
+  fi
+  if [ -z "$NIX_WINDOWS_WINGET_WIN" ]; then
+    die "winget.exe has no Windows path, so it cannot be started elevated (is it below /mnt/<drive>/?)"
+  fi
+}
+
+# Quotes a word for PowerShell: single quotes, with any single quote inside
+# doubled. Only two things cross that boundary -- the path of winget.exe and its
+# argument line -- and both come from evaluation, which keeps ids and source
+# names to [A-Za-z0-9._+@-].
+ps_quote() {
+  printf "'%s'" "${1//\'/\'\'}"
+}
+
+# A machine wide install writes HKLM and needs one UAC prompt. Only the Windows
+# desktop can answer it, and `Start-Process -Verb RunAs` is the one thing that
+# raises it from here. Everything else about the package is handled exactly as
+# for a user scope install: this only decides how the process is started.
+winget_elevated() {
+  local args="$*"
+  require_powershell
+  timeout "$NIX_WINDOWS_WINGET_TIMEOUT" "$NIX_WINDOWS_POWERSHELL" \
+    -NoProfile -NonInteractive -Command "
+      \$ErrorActionPreference = 'Stop'
+      try {
+        \$p = Start-Process -FilePath $(ps_quote "$NIX_WINDOWS_WINGET_WIN") -ArgumentList $(ps_quote "$args") -Verb RunAs -PassThru
+      } catch {
+        [Console]::Error.WriteLine('nix-windows: elevation was not granted: ' + \$_.Exception.Message)
+        exit 1
+      }
+      \$p.WaitForExit()
+      exit \$p.ExitCode
+    "
+}
+
+# Runs winget, elevated when the resource asks for a machine wide install. The
+# exit code is the process's own, but bash keeps only its low byte, so callers
+# use it for a message and nothing else -- the read-back decides.
+winget_run() {
+  local scope=$1
+  shift
+  if [ "$scope" = "machine" ]; then
+    winget_elevated "$@"
+  else
+    timeout "$NIX_WINDOWS_WINGET_TIMEOUT" "$NIX_WINDOWS_WINGET" "$@"
   fi
 }
 
@@ -431,10 +488,15 @@ apply_winget() {
     args+=(--source "$source")
   fi
   require_winget
-  log "  installing $key"
-  # No UAC prompt can be answered from here: `--disable-interactivity` turns
-  # one into an error instead of a dialog that would hang until the timeout.
-  timeout "$NIX_WINDOWS_WINGET_TIMEOUT" "$NIX_WINDOWS_WINGET" "${args[@]}" || code=$?
+  if [ "$scope" = "machine" ]; then
+    log "  installing $key (machine wide, one UAC prompt)"
+  else
+    log "  installing $key"
+  fi
+  # `--disable-interactivity` turns an installer's own prompt into an error
+  # instead of a dialog that would hang until the timeout. The UAC prompt of a
+  # machine wide install is not that: it belongs to PowerShell, not to winget.
+  winget_run "$scope" "${args[@]}" || code=$?
   winget_forget
   winget_state "$id"
   if [ "$STATE" = "same" ]; then
@@ -476,7 +538,7 @@ obsolete_present() {
 }
 
 remove_entry() {
-  local kind=$1 key=$2 a=$3 b=$4
+  local kind=$1 key=$2 a=$3 b=$4 c=$5
   case "$kind" in
     file)
       if rm -f "$a"; then
@@ -494,10 +556,20 @@ remove_entry() {
       fi
       ;;
     winget)
+      # The scope comes from the journal, so a package this tree installed
+      # machine wide is removed with the same elevation it was installed with.
+      # A user scope uninstall passes no `--scope` at all: filtering by it would
+      # also skip a package winget cannot attribute to either scope.
+      local scope=${c:-user}
+      local args=(uninstall --id "$a" --exact --silent --accept-source-agreements --disable-interactivity)
       require_winget
-      if timeout "$NIX_WINDOWS_WINGET_TIMEOUT" "$NIX_WINDOWS_WINGET" uninstall \
-        --id "$a" --exact --silent \
-        --accept-source-agreements --disable-interactivity >/dev/null; then
+      if [ "$scope" = "machine" ]; then
+        args+=(--scope machine)
+        log "  uninstalling $key (machine wide, one UAC prompt)"
+      else
+        log "  uninstalling $key"
+      fi
+      if winget_run "$scope" "${args[@]}"; then
         log "  removed $key"
         winget_forget
       else
@@ -641,7 +713,7 @@ mode_apply() {
   load_obsolete
   obsolete_present_indices
   for i in "${OBS_PRESENT[@]}"; do
-    remove_entry "${J_KIND[$i]}" "${J_KEY[$i]}" "${J_A[$i]}" "${J_B[$i]}"
+    remove_entry "${J_KIND[$i]}" "${J_KEY[$i]}" "${J_A[$i]}" "${J_B[$i]}" "${J_C[$i]}"
     removed=$((removed + 1))
   done
   if [ "$failed" -gt 0 ]; then

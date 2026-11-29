@@ -13,7 +13,6 @@ let
     concatStringsSep
     escapeShellArg
     filter
-    hasPrefix
     hasInfix
     head
     length
@@ -21,7 +20,6 @@ let
     map
     nameValuePair
     optional
-    removePrefix
     replaceStrings
     toUpper
     ;
@@ -166,16 +164,24 @@ let
   # same file, and it is overwritten every run.
   hasWinget = filter (i: i.kind == "winget") orderedItems != [ ];
 
-  # Windows style path of a WSL path under the Windows home directory. Only the
-  # drive letter turns one into the other; there is no `wslpath` at run time.
-  windowsPrefix = "/mnt/${cfg.home.drive}/";
+  # A machine wide install goes through PowerShell, which needs winget.exe as a
+  # Windows path and not as a WSL one. Forced only when such a resource exists,
+  # so a tree that installs into the user's profile alone never has to express
+  # its winget path twice.
+  hasMachineWinget = filter (i: i.kind == "winget" && i.packageScope == "machine") orderedItems != [ ];
 
+  # Windows style path of a WSL path below a drive mount. Only the drive letter
+  # turns one into the other; there is no `wslpath` at run time.
   toWindowsPath =
     path:
-    if hasPrefix windowsPrefix path then
-      "${toUpper cfg.home.drive}:\\" + replaceStrings [ "/" ] [ "\\" ] (removePrefix windowsPrefix path)
+    let
+      parts = builtins.match "/mnt/([A-Za-z])/(.*)" path;
+    in
+    if parts == null then
+      throw "nix-windows: cannot express ${path} as a Windows path (expected /mnt/<drive>/...)"
     else
-      throw "nix-windows: cannot express ${path} as a Windows path (expected it below ${windowsPrefix})";
+      "${toUpper (builtins.elemAt parts 0)}:\\"
+      + replaceStrings [ "/" ] [ "\\" ] (builtins.elemAt parts 1);
 
   exportName = "nix-windows-${replaceStrings [ "/" "\\" " " ] [ "-" "-" "-" ] name}-winget.json";
 
@@ -183,6 +189,12 @@ let
 
   exportFileWindows =
     if hasWinget then "${toWindowsPath "${cfg.localAppData}/Temp"}\\${exportName}" else "";
+
+  wingetWindows =
+    if hasMachineWinget && cfg.winget.executable != null then
+      toWindowsPath cfg.winget.executable
+    else
+      "";
 
   dataFile = pkgs.writeText "nix-windows-${name}-resources.tsv" (
     if duplicateKeys != [ ] then
@@ -229,6 +241,8 @@ let
       export NIX_WINDOWS_WINGET_TIMEOUT=${escapeShellArg (toString cfg.winget.timeout)}
       export NIX_WINDOWS_WINGET_EXPORT=${escapeShellArg exportFile}
       export NIX_WINDOWS_WINGET_EXPORT_WIN=${escapeShellArg exportFileWindows}
+      export NIX_WINDOWS_WINGET_WIN=${escapeShellArg wingetWindows}
+      export NIX_WINDOWS_POWERSHELL=${escapeShellArg cfg.winget.powershell}
 
       ${builtins.readFile ./runner.sh}
     '';

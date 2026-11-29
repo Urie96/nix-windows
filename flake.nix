@@ -25,6 +25,7 @@
               home.file.".config/nix-windows/demo.txt".text = "demo\n";
               registry."HKCU\\SOFTWARE\\nix-windows-test"."Demo" = "value";
               winget.packages."7zip.7zip" = { };
+              winget.packages."Microsoft.VCRedist.2015+.x64".scope = "machine";
               wsl.config = {
                 wsl2 = {
                   networkingMode = "mirrored";

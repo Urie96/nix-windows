@@ -84,13 +84,24 @@ file and implements the semantics of each kind exactly once:
   path, so `activation.nix` names the temporary file twice — once for WSL,
   once for `winget`. It carries the installed version, which nothing uses yet.
 
-Scope note: `winget install --scope machine` needs one elevation prompt, which
-a home tree never has and a system tree cannot apply yet, so `scope` only
-accepts `user`. `--no-upgrade` means a package that updates itself is left
-alone. Declaring `source` is optional but makes `plan` and `check` about ten
-times faster: `winget export` takes one `--source`, so a tree whose packages
-all name the same one exports only that source; a tree that leaves it unset
-exports every configured source.
+Scope note: `scope = "machine"` writes HKLM, so `apply` starts exactly that
+package through PowerShell's `Start-Process -Verb RunAs` — one UAC prompt per
+machine wide package, answered on the Windows desktop. `plan` and `check` never
+elevate, and the `winget export` read-back runs unelevated like any other. The
+read-back cannot tell the two scopes apart (the export lists packages, not
+scopes), so a package already installed for the user satisfies a machine wide
+requirement; a machine wide uninstall re-applies the elevation and passes
+`--scope machine`, a user scope one passes no `--scope` at all so a package
+winget attributes to neither scope is still found. Ids and source names are
+kept to `[A-Za-z0-9._+@-]` at evaluation time: a machine wide install crosses
+the PowerShell boundary as one command line, so an id with a space or a quote
+would not survive it.
+
+`--no-upgrade` means a package that updates itself is left alone. Declaring
+`source` is optional but makes `plan` and `check` about ten times faster:
+`winget export` takes one `--source`, so a tree whose packages all name the
+same one exports only that source; a tree that leaves it unset exports every
+configured source.
 
 Fields are separated by `0x1f`, not tabs: bash treats a tab in `IFS` as
 whitespace and collapses runs of it, which would eat the empty fields (a script

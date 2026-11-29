@@ -21,7 +21,17 @@ let
     packageScope = package.scope;
   }) packages;
 
-  machineScope = lib.filter (id: packages.${id}.scope == "machine") (lib.attrNames packages);
+  # A machine wide install is handed to PowerShell as one command line
+  # (see runner.sh), so an id or a source name must survive being joined with
+  # spaces and parsed by Windows. Anything outside this set is rejected here
+  # rather than quoted there.
+  plain = "[A-Za-z0-9._+@-]+";
+
+  unsafeIds = lib.filter (id: builtins.match plain id == null) (lib.attrNames packages);
+
+  unsafeSources = lib.filter (
+    id: packages.${id}.source != null && builtins.match plain packages.${id}.source == null
+  ) (lib.attrNames packages);
 in
 {
   options.winget = {
@@ -37,13 +47,24 @@ in
       '';
     };
 
+    powershell = mkOption {
+      type = types.str;
+      default = "${cfg.system32}/WindowsPowerShell/v1.0/powershell.exe";
+      description = ''
+        `powershell.exe` as a WSL path. Only used to elevate a machine wide
+        install: `Start-Process -Verb RunAs` is the one thing that can raise a
+        UAC prompt from here.
+      '';
+    };
+
     timeout = mkOption {
       type = types.ints.positive;
       default = 900;
       description = ''
         Seconds one `winget install` or `winget uninstall` may take before it is
         killed. An installer that waits for input can otherwise hang the whole
-        apply.
+        apply. A machine wide install also waits for a human to answer the UAC
+        prompt, so it shares this budget.
       '';
     };
 
@@ -68,9 +89,15 @@ in
               ];
               default = "user";
               description = ''
-                Install scope. Only `user` is implemented: a machine wide
-                install needs one elevation prompt, which a home tree never
-                has, and a system tree cannot apply yet.
+                Install scope, passed to `winget --scope`. `machine` writes
+                `HKLM` and therefore raises one UAC prompt per package during
+                `apply`; `plan` and `check` never prompt.
+
+                The read-back cannot tell the two apart — `winget export` lists
+                installed packages, not their scope — so a package already
+                installed for the user satisfies a `machine` requirement. A
+                machine wide uninstall passes `--scope machine` and elevates
+                again; a user scope one passes no scope at all.
               '';
             };
           };
@@ -82,10 +109,11 @@ in
           "7zip.7zip" = { };
           "Mozilla.Firefox" = { };
           "Some.Store.App" = { source = "msstore"; };
+          "Microsoft.VCRedist.2015+.x64".scope = "machine";
         }
       '';
       description = ''
-        Packages to install for the Windows user. The attribute name is the
+        Packages to install on the Windows side. The attribute name is the
         winget package id and is matched exactly, so it must be spelled as the
         manifest spells it.
 
@@ -94,9 +122,6 @@ in
         applying twice does not reinstall it. Removing a package from this
         attribute set uninstalls it, but only when the journal proves this tree
         installed it.
-
-        Installing machine wide is out of reach here; a package that only ships
-        a machine wide installer fails at apply time with winget's own message.
       '';
     };
   };
@@ -107,11 +132,14 @@ in
         throw "nix-windows: winget only exists in windowsHomeConfigurations; packages are installed into a Windows user's profile"
       else if packages != { } && builtins.isNull cfg.winget.executable then
         throw "nix-windows: winget.executable is null, so a winget package cannot be installed"
-      else if machineScope != [ ] then
+      else if unsafeIds != [ ] then
         throw ''
-          nix-windows: winget package(s) ${lib.concatStringsSep ", " machineScope} ask for scope = "machine".
-          A machine wide install needs one elevation prompt, which a home tree does not have.
-          Leave the scope at "user"; a package that only ships a machine wide installer belongs in a system tree, which cannot apply yet.''
+          nix-windows: winget package id(s) ${lib.concatStringsSep ", " unsafeIds} contain a character outside ${plain}.
+          A machine wide install reaches winget through a Windows command line, so ids have to stay plain.''
+      else if unsafeSources != [ ] then
+        throw ''
+          nix-windows: the winget source of ${lib.concatStringsSep ", " unsafeSources} contains a character outside ${plain}.
+          A machine wide install reaches winget through a Windows command line, so a source name has to stay plain.''
       else
         lib.optional (items != [ ]) {
           name = "winget";
