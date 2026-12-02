@@ -144,7 +144,7 @@ let
             item.key
             (requireField item "packageId" item.packageId)
             (if item.packageSource == null then "" else item.packageSource)
-            (requireField item "packageScope" item.packageScope)
+            (if item.packageScope == null then "" else item.packageScope)
             ""
             ""
           ]

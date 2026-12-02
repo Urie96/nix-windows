@@ -60,7 +60,7 @@ runs shellcheck, so a broken runner fragment fails the build.
 | `modules/files.nix` | `home.file.<relative path>` |
 | `modules/registry.nix` | `registry.<key>.<value name>` |
 | `modules/fonts.nix` | `fonts.files` → per-user font install |
-| `modules/winget.nix` | `winget.packages.<id>` → per-user `winget install` |
+| `modules/winget.nix` | `winget.packages.<id>` → `winget install`, scope opt-in |
 | `modules/wslconfig.nix` | `wsl.config` → `%USERPROFILE%\.wslconfig`, rendered as INI with CRLF |
 | `modules/programs/herdr-app.nix` | `programs.herdr-app.*`: upstream installer + settings/themes/keys |
 
@@ -92,18 +92,32 @@ file and implements the semantics of each kind exactly once:
   `unset 'WINGET_VERSION[@]'` is a silent no-op, so the copy would only grow and
   every uninstall in the same run would read back as still installed.
 
-Scope note: `scope = "machine"` writes HKLM, so `apply` starts exactly that
-package through PowerShell's `Start-Process -Verb RunAs` — one UAC prompt per
-machine wide package, answered on the Windows desktop. `plan` and `check` never
-elevate, and the `winget export` read-back runs unelevated like any other. The
-read-back cannot tell the two scopes apart (the export lists packages, not
+Scope note: no `--scope` is passed unless a package declares one. `null` (the
+default) leaves the hive to the package's own installer, which raises its own
+UAC prompt if it needs administrator rights; `scope = "user"` passes
+`--scope user`; `scope = "machine"` passes `--scope machine` and additionally
+makes `apply` start exactly that package through PowerShell's `Start-Process
+-Verb RunAs` — one UAC prompt per machine wide package, answered on the Windows
+desktop. `plan` and `check` never elevate, and the `winget export` read-back
+runs unelevated like any other.
+
+`--scope` is a requirement to winget, not a preference: only installers whose
+manifest declares that same scope stay applicable, and a manifest that declares
+none at all (`wez.wezterm`, many `inno`/`exe` packages) matches neither value
+and fails with `0x8A150010 NO_APPLICABLE_INSTALLER`, whose low byte is the `16`
+bash reports. That is why omitting it is the default rather than a choice per
+package: it is the only value that cannot make a package uninstallable.
+
+The read-back cannot tell the scopes apart (the export lists packages, not
 scopes), so a package already installed for the user satisfies a machine wide
-requirement; a machine wide uninstall re-applies the elevation and passes
-`--scope machine`, a user scope one passes no `--scope` at all so a package
-winget attributes to neither scope is still found. Ids and source names are
-kept to `[A-Za-z0-9._+@-]` at evaluation time: a machine wide install crosses
-the PowerShell boundary as one command line, so an id with a space or a quote
-would not survive it.
+requirement, and nothing verifies that an install actually landed in the hive
+`scope` asked for. A package recorded as machine wide is uninstalled with
+`--scope machine` and re-applies the elevation; anything else — user scope, or
+no scope at all — passes no `--scope`, so a package winget attributes to
+neither scope is still found. Ids and source names are kept to
+`[A-Za-z0-9._+@-]` at evaluation time: a machine wide install crosses the
+PowerShell boundary as one command line, so an id with a space or a quote would
+not survive it.
 
 A removal is judged like an install: the exit code is logged and the read-back
 decides, so an uninstaller that returns non-zero after it has already done the

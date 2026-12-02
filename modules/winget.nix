@@ -83,21 +83,41 @@ in
             };
 
             scope = mkOption {
-              type = types.enum [
-                "user"
-                "machine"
-              ];
-              default = "user";
+              type = types.nullOr (
+                types.enum [
+                  "user"
+                  "machine"
+                ]
+              );
+              default = null;
               description = ''
-                Install scope, passed to `winget --scope`. `machine` writes
-                `HKLM` and therefore raises one UAC prompt per package during
-                `apply`; `plan` and `check` never prompt.
+                Install scope. `null` — the default — passes no `--scope` at
+                all, so the package's own installer decides which hive it
+                writes, and an installer that needs administrator rights raises
+                its own UAC prompt.
 
-                The read-back cannot tell the two apart — `winget export` lists
-                installed packages, not their scope — so a package already
-                installed for the user satisfies a `machine` requirement. A
-                machine wide uninstall passes `--scope machine` and elevates
-                again; a user scope one passes no scope at all.
+                `machine` passes `--scope machine` and additionally starts that
+                one package through PowerShell's `Start-Process -Verb RunAs`:
+                one UAC prompt per package, answered before winget starts.
+                `user` passes `--scope user` and never elevates. `plan` and
+                `check` never prompt.
+
+                Leave it at `null` unless a package has to land in a specific
+                hive. `--scope` is a requirement to winget, not a preference:
+                only installers whose manifest declares that same scope stay
+                applicable, and a manifest that declares none (many `inno` and
+                `exe` packages, `wez.wezterm` for instance) matches neither
+                value and fails with `NO_APPLICABLE_INSTALLER` — reported as
+                `exit 16`, the low byte of `0x8A150010`.
+
+                The read-back cannot tell the scopes apart — `winget export`
+                lists installed packages, not their scope — so a package
+                already installed for the user satisfies a `machine`
+                requirement, and nothing ever verifies that an install landed
+                in the hive `scope` asked for. A package recorded as `machine`
+                in the journal is uninstalled with `--scope machine` and
+                elevates again; anything else is uninstalled without `--scope`,
+                so a package winget attributes to neither scope is still found.
               '';
             };
           };

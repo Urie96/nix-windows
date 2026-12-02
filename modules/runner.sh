@@ -33,7 +33,9 @@
 #
 # A `scope = machine` package writes HKLM and is started through PowerShell's
 # `Start-Process -Verb RunAs`, which raises the UAC prompt on the Windows
-# desktop; nothing else about it differs. `plan` and `check` never elevate.
+# desktop. With no scope at all -- the default -- neither `--scope` nor any
+# elevation is added, and the package's own installer decides where it lands and
+# raises its own UAC prompt if it needs one. `plan` and `check` never elevate.
 #
 # The journal ("what this tree wrote last time") is a copy of the data file
 # with a small header, stored in %LOCALAPPDATA%\nix-windows\journal.tsv. It
@@ -274,7 +276,8 @@ ps_quote() {
 # A machine wide install writes HKLM and needs one UAC prompt. Only the Windows
 # desktop can answer it, and `Start-Process -Verb RunAs` is the one thing that
 # raises it from here. Everything else about the package is handled exactly as
-# for a user scope install: this only decides how the process is started.
+# for an unscoped install: this only decides how the process is started, and it
+# is only used because `scope = machine` was declared.
 winget_elevated() {
   local args="$*"
   require_powershell
@@ -495,13 +498,19 @@ apply_winget() {
     install
     --id "$id"
     --exact
-    --scope "$scope"
     --silent
     --no-upgrade
     --accept-package-agreements
     --accept-source-agreements
     --disable-interactivity
   )
+  # No scope recorded means no `--scope` at all: winget then treats every
+  # installer in the manifest as applicable and the installer itself picks the
+  # hive. Passing one anyway is what made a manifest without a `Scope` field
+  # uninstallable (0x8A150010, reported as exit 16).
+  if [ -n "$scope" ]; then
+    args+=(--scope "$scope")
+  fi
   if [ -n "$source" ]; then
     args+=(--source "$source")
   fi
@@ -576,9 +585,9 @@ remove_entry() {
     winget)
       # The scope comes from the journal, so a package this tree installed
       # machine wide is removed with the same elevation it was installed with.
-      # A user scope uninstall passes no `--scope` at all: filtering by it would
+      # No scope, or `user`, passes no `--scope` at all: filtering by it would
       # also skip a package winget cannot attribute to either scope.
-      local scope=${c:-user} code=0
+      local scope=${c:-} code=0
       local args=(uninstall --id "$a" --exact --silent --accept-source-agreements --disable-interactivity)
       require_winget
       if [ "$scope" = "machine" ]; then

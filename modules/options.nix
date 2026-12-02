@@ -150,8 +150,9 @@ let
         );
         default = null;
         description = ''
-          Install scope (kind = winget). `machine` writes HKLM and raises one
-          UAC prompt during apply; the read-back cannot tell the two scopes
+          Install scope (kind = winget). Empty (the default) passes no
+          `--scope` at all, so the installer decides; `machine` also raises one
+          UAC prompt during apply. The read-back cannot tell the two scopes
           apart, since `winget export` lists packages, not their scope.
         '';
       };
