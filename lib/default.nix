@@ -10,8 +10,11 @@ let
     ../modules/fonts.nix
     ../modules/wslconfig.nix
     ../modules/winget.nix
+    ../modules/home-manager.nix
     ../modules/programs/herdr-app.nix
   ];
+
+  homeManagerLib = import ./home-manager.nix { inherit lib; };
 
   eval =
     {
@@ -20,6 +23,7 @@ let
       treeType,
       modules,
       flakeRev,
+      homeManager,
     }:
     lib.evalModules {
       class = "windows";
@@ -29,12 +33,18 @@ let
           pkgs
           treeType
           flakeRev
+          homeManager
           ;
       };
       modules = baseModules ++ modules;
     };
 in
 {
+  # The Home Manager mapping is exported on its own as well: a module can turn
+  # one evaluated Home Manager configuration into `home.file` entries without
+  # going through the tree options of `home-manager`.
+  inherit (homeManagerLib) homeManagerFiles mkHomeManagerConfiguration;
+
   # User scope (HKCU, %USERPROFILE%). `name` is the identity of the tree and
   # follows the "<windows user>@<host>" convention; the Windows user name is
   # taken from it.
@@ -44,6 +54,11 @@ in
       pkgs,
       modules ? [ ],
       flakeRev ? "unknown",
+      # The Home Manager instance to evaluate `home-manager.modules` with. It is
+      # passed in for the same reason `pkgs` is: importing it here would drag a
+      # second nixpkgs into the evaluation and give every generated file a
+      # different store path. Trees that do not use Home Manager leave it out.
+      homeManager ? null,
     }:
     eval {
       inherit
@@ -51,6 +66,7 @@ in
         pkgs
         modules
         flakeRev
+        homeManager
         ;
       treeType = "home";
     };
@@ -74,5 +90,8 @@ in
         flakeRev
         ;
       treeType = "system";
+      # A system tree has no Windows user profile to write into; using Home
+      # Manager there is rejected by modules/home-manager.nix.
+      homeManager = null;
     };
 }

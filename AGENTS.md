@@ -25,7 +25,7 @@ environment error.
 
 Options live at the top level of the `windows` class — there is no `windows.`
 prefix inside a tree: `user`, `home.drive`, `home.directory`, `home.file`,
-`fonts.files`, `registry`, `winget.packages`, `wsl.config`,
+`fonts.files`, `registry`, `winget.packages`, `wsl.config`, `homeManager`,
 `programs.herdr-app`.
 
 ## Working rules
@@ -41,9 +41,11 @@ prefix inside a tree: `user`, `home.drive`, `home.directory`, `home.file`,
 Verify a change with:
 
 ```bash
-nix build .#checks.x86_64-linux.default       # demo tree: all three kinds
-nix build .#checks.x86_64-linux.empty-home    # empty home tree still builds
-nix build .#checks.x86_64-linux.empty-system  # empty system tree still builds
+nix build .#checks.x86_64-linux.default                # demo tree: all kinds
+nix build .#checks.x86_64-linux.empty-home             # empty home tree still builds
+nix build .#checks.x86_64-linux.empty-system           # empty system tree still builds
+nix build .#checks.x86_64-linux.home-manager-mapping   # the Home Manager mapping
+nix build .#checks.x86_64-linux.home-manager-tree      # ... and through the options
 ```
 
 Checks only build the deploy script; nothing is applied. `writeShellApplication`
@@ -54,6 +56,7 @@ runs shellcheck, so a broken runner fragment fails the build.
 | path | role |
 | --- | --- |
 | `lib/default.nix` | `mkWindowsHome` / `mkWindows`: `evalModules` with `class = "windows"` |
+| `lib/home-manager.nix` | the Home Manager mapping: one configuration in, `home.file` entries out |
 | `modules/options.nix` | tree identity (`user`, `home.drive`, `home.directory`, `system32`), the resource item type, the batch option |
 | `modules/activation.nix` | batch ordering, resource serialisation, the `deploy` derivation |
 | `modules/runner.sh` | the script itself: modes, read-back, apply, journal |
@@ -62,6 +65,7 @@ runs shellcheck, so a broken runner fragment fails the build.
 | `modules/fonts.nix` | `fonts.files` → per-user font install |
 | `modules/winget.nix` | `winget.packages.<id>` → `winget install`, scope opt-in |
 | `modules/wslconfig.nix` | `wsl.config` → `%USERPROFILE%\.wslconfig`, rendered as INI with CRLF |
+| `modules/home-manager.nix` | `homeManager.*`: reuse Home Manager modules as `file` resources |
 | `modules/programs/herdr-app.nix` | `programs.herdr-app.*`: upstream installer + settings/themes/keys |
 
 ## The model
@@ -154,6 +158,89 @@ lowercase `true`/`false`. It writes CRLF and a trailing newline so taking over
 an existing, hand-written file does not show up as drift. Setting
 `home.file.".wslconfig"` overrides the rendered text.
 
+### Home Manager as a generator
+
+`homeManager.modules` reuses Home Manager modules to produce files. Home Manager
+is evaluated **once per tree**, in its own module system, and whatever lands in
+its `home.file` — `xdg.configFile` and friends are merged into it — becomes an
+ordinary `file` resource:
+
+```nix
+homeManager = {
+  modules = [ self.homeModules.wezterm ];   # deferred modules, evaluated once
+  exclude = [ ".config/fish" ];             # path prefixes not to take
+  include = [ ];                            # ... and holes punched in them
+  moves = [ { from = ".local/share"; to = "AppData/Local"; } ];
+  stateVersion = "26.05";                   # Home Manager's own, required
+  extraSpecialArgs = { inherit self; };     # for modules reused on both sides
+};
+```
+
+Nothing else from Home Manager is used: `home.packages` is never built,
+`home.activation` never runs, `home.sessionVariables` is dropped. A `home.file`
+entry arriving this way is *the same resource kind* as one declared by hand, so
+`plan` / `check` / `apply`, the journal and the deletion of stale files work
+without a single line of runner code knowing that Home Manager exists.
+
+Everything is taken unless it is excluded. An allow-list was tried first and
+rejected: it is a global switch, so the first module to declare one silently
+changes the meaning for every other module — their files leave the desired set
+and the next `apply` deletes them. Two exclusion lists, on the other hand,
+merge across modules without a module order deciding the outcome.
+
+Matching is on whole path segments, so `.config/git` covers
+`.config/git/config` but not `.config/gitlab`, and a path naming a file covers
+that file only. `include` wins over `exclude`: that is the only order that can
+express "everything below a directory except this one file", and it is how a
+hole gets punched in the defaults. `exclude` starts with what Home Manager emits
+for *every* configuration and no module asked for — `.cache`, `.local/share`,
+`.local/state`, `.config/environment.d`, `.config/systemd` — declared in
+`modules/home-manager.nix`'s `config` section and not as the option's default,
+so a module adding an exclusion of its own extends the list instead of replacing
+it.
+
+An `exclude` that matches nothing is only reported (`homeManager.stale-excludes`);
+an `include` or a `moves` entry that matches nothing is an evaluation error,
+because those say "this file has to exist" and silently getting nothing is the
+failure worth catching. `homeManager.files` reports what happened to every entry
+Home Manager generated (`in`, `in, moved to <path>`, `excluded by <rule>`), and
+is the thing to `nix eval` when a program on the Windows side cannot find the
+file a reused module was supposed to write.
+
+Deliberate limits:
+
+- Single files only. `recursive = true` (a directory) is rejected at evaluation
+  time: `cmp` compares files. Exclude the path, or teach the runner a directory
+  kind first.
+- A path outside the home directory is rejected; there is no Windows counterpart.
+- Home Manager is evaluated for a Linux platform, because that is the only one it
+  knows. A module that has to generate different content for Windows branches on
+  the `targetPlatform` special argument, which is `"windows"`, not on
+  `pkgs.stdenv.hostPlatform`.
+- Sources go through Home Manager's own `lib.file.sourceStorePath`, so a file
+  Home Manager would have linked into a WSL home directory and the copy written
+  to `%USERPROFILE%` are the same store path. Switching a file between
+  `home.file` and `homeManager.modules`, in either direction, is not a change
+  `cmp` can see; both use the `file:<relative path>` key for the same reason.
+
+The instance is passed in, exactly like `pkgs`:
+
+```nix
+mkWindowsHome {
+  ...
+  homeManager = inputs.home-manager;
+}
+```
+
+This repository does not depend on Home Manager, so the consumer decides which
+one is evaluated, and has to keep it on the same nixpkgs as the tree's `pkgs`
+(`inputs.home-manager.inputs.nixpkgs.follows = "nixpkgs"`, which a consumer that
+already runs Home Manager has anyway). Importing either here would drag a second
+nixpkgs into the evaluation and give every generated file a different store
+path. `lib.homeManagerFiles` and
+`lib.mkHomeManagerConfiguration` are exported for a module that wants to map one
+configuration itself instead of going through the tree options.
+
 ### The journal
 
 `%LOCALAPPDATA%\nix-windows\journal.tsv` (system trees:
@@ -220,13 +307,16 @@ flake.windowsHomeConfigurations."alice@wsl" =
     pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;   # passed in, never imported here
     flakeRev = self.rev or self.dirtyRev or "unknown";
     modules = [ self.windowsModules.font ];   # class = "windows"
+    homeManager = inputs.home-manager;        # only when the tree uses homeManager.modules
   };
 ```
 
 `pkgs` is a parameter on purpose: importing nixpkgs here would give the font
 package a second store path, so `cmp` would never match and every apply would
 rewrite the same bytes. The consumer must also set
-`inputs.nix-windows.inputs.nixpkgs.follows = "nixpkgs"`.
+`inputs.nix-windows.inputs.nixpkgs.follows = "nixpkgs"`, and the Home Manager it
+passes has to be on that same nixpkgs
+(`inputs.home-manager.inputs.nixpkgs.follows = "nixpkgs"`).
 
 Prose, comments, identifiers, commit messages and output text in this repository
 are English.
